@@ -34,5 +34,3 @@ let login (username: string) (password: string) : Result<Session, string> =
 
 /// Guest access with the read-only Viewer role.
 let guest = { Username = "guest"; Role = Viewer } 
-
-// h
