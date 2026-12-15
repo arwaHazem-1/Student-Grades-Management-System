@@ -33,4 +33,6 @@ let login (username: string) (password: string) : Result<Session, string> =
             | None -> Error "Invalid username or password."
 
 /// Guest access with the read-only Viewer role.
-let guest = { Username = "guest"; Role = Viewer }
+let guest = { Username = "guest"; Role = Viewer } 
+
+// h
