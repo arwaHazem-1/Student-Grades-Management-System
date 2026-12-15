@@ -153,3 +153,28 @@ let classStats (students: Student list) : ClassStats =
         Rules.letters
         |> List.map (fun l -> l, ranked |> List.filter (fun r -> r.Letter = l) |> List.length)
       Subjects = subjectStats students }
+
+// ---------------------------------------------------------------------------
+// Groups (class / department / semester)
+// ---------------------------------------------------------------------------
+
+type GroupStats =
+    { Group: string
+      Students: int
+      Average: float option
+      PassRate: float
+      TopStudent: StudentSummary option }
+
+/// Statistics for every group of a grouping, best average first.
+let groupStats (by: GroupBy) (students: Student list) : GroupStats list =
+    students
+    |> List.groupBy (Group.of' by)
+    |> List.map (fun (group, members) ->
+        let stats = classStats members
+
+        { Group = group
+          Students = members.Length
+          Average = stats.ClassAverage
+          PassRate = stats.PassRate
+          TopStudent = stats.TopStudent })
+    |> List.sortByDescending (fun g -> g.Average |> Option.defaultValue -1.0)

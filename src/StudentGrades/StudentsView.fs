@@ -48,6 +48,10 @@ let private toolbar (model: Model) (canEdit: bool) dispatch : IView =
                             chip (model.Sort = ByName) "Name" (SetSort ByName) dispatch
                             chip (model.Sort = ByAverageDesc) "Average" (SetSort ByAverageDesc) dispatch ] ] ] ]
 
+/// "Computer Science · Section A · Fall 2026"
+let private groupLine (s: Student) =
+    Group.all |> List.map (fun by -> Group.of' by s) |> String.concat " · "
+
 let private studentRow (selected: bool) (s: Student) dispatch : IView =
     let avg = average s
 
@@ -65,7 +69,11 @@ let private studentRow (selected: bool) (s: Student) dispatch : IView =
                                     StackPanel.spacing 10.0
                                     StackPanel.children
                                         [ avatar 30.0 s.Name
-                                          text 14.0 FontWeight.SemiBold Palette.text s.Name ] ]
+                                          StackPanel.create
+                                              [ StackPanel.verticalAlignment VerticalAlignment.Center
+                                                StackPanel.children
+                                                    [ text 14.0 FontWeight.SemiBold Palette.text s.Name
+                                                      small (groupLine s) ] ] ] ]
                               (match avg with
                                | Some a -> text 14.0 FontWeight.Bold (scoreColor a) (f1 a)
                                | None -> small "no grades")
@@ -173,6 +181,24 @@ let private details (model: Model) (canEdit: bool) (s: Student) dispatch : IView
                                                         letterPill (Rules.letter a)
                                                         statusPill (Rules.isPass a)
                                                     | None -> () ] ] ] ] ] ]
+                WrapPanel.create
+                    [ WrapPanel.children
+                          [ for by in Group.all ->
+                                Border.create
+                                    [ Border.background "#F9FAFB"
+                                      Border.borderBrush Palette.border
+                                      Border.borderThickness 1.0
+                                      Border.cornerRadius 8.0
+                                      Border.padding (10.0, 5.0)
+                                      Border.margin (0.0, 0.0, 6.0, 6.0)
+                                      Border.child (
+                                          StackPanel.create
+                                              [ StackPanel.orientation Orientation.Horizontal
+                                                StackPanel.spacing 6.0
+                                                StackPanel.children
+                                                    [ small (Group.name by)
+                                                      text 13.0 FontWeight.SemiBold Palette.text (Group.of' by s) ] ]
+                                      ) ] ] ]
                 UniformGrid.create
                     [ UniformGrid.columns 3
                       UniformGrid.children
@@ -234,8 +260,32 @@ let private details (model: Model) (canEdit: bool) (s: Student) dispatch : IView
 // Add / edit form (Admin only)
 // ---------------------------------------------------------------------------
 
-let private editorView (ed: Editor) dispatch : IView =
+let private editorView (students: Student list) (ed: Editor) dispatch : IView =
     let adding = ed.Mode = Adding
+
+    /// A text field for one grouping, with quick-pick chips of the groups that already exist.
+    let groupField (by: GroupBy) (value: string) (hint: string) : IView =
+        let existing =
+            Group.values by students
+            |> List.filter (fun v -> v <> Group.Unassigned && v <> value.Trim())
+            |> List.truncate 4
+
+        StackPanel.create
+            [ StackPanel.spacing 4.0
+              StackPanel.children
+                  [ TextBlock.create
+                        [ TextBlock.text (Group.name by)
+                          TextBlock.fontSize 13.0
+                          TextBlock.fontWeight FontWeight.SemiBold
+                          TextBlock.foreground Palette.text ]
+                    TextBox.create
+                        [ TextBox.text value
+                          TextBox.watermark hint
+                          TextBox.onTextChanged ((fun t -> dispatch (SetEditorGroup(by, t))), SubPatchOptions.Always) ]
+                    WrapPanel.create
+                        [ WrapPanel.children
+                              [ for v in existing ->
+                                    button [ "chip" ] v (fun () -> dispatch (SetEditorGroup(by, v))) ] ] ] ]
 
     let fieldLabel (s: string) =
         TextBlock.create
@@ -252,7 +302,7 @@ let private editorView (ed: Editor) dispatch : IView =
                     [ StackPanel.spacing 2.0
                       StackPanel.children
                           [ text 20.0 FontWeight.Bold Palette.text (if adding then "Add new student" else "Edit student")
-                            label (if adding then "Fill in the details and the grades (0 – 100)." else "Update the name or the grades.") ] ]
+                            label (if adding then "Fill in the details and the grades (0 – 100)." else "Update the name, groups or grades.") ] ]
                 Grid.create
                     [ Grid.columnDefinitions "90,12,*"
                       Grid.children
@@ -272,6 +322,16 @@ let private editorView (ed: Editor) dispatch : IView =
                                             [ TextBox.text ed.Name
                                               TextBox.watermark "e.g. Sara Mohamed"
                                               TextBox.onTextChanged ((fun t -> dispatch (SetEditorName t)), SubPatchOptions.Always) ] ] ] ] ]
+                groupField ByDepartment ed.Department "e.g. Computer Science"
+                Grid.create
+                    [ Grid.columnDefinitions "*,12,*"
+                      Grid.children
+                          [ ContentControl.create
+                                [ Grid.column 0
+                                  ContentControl.content (groupField ByClass ed.ClassName "e.g. Section A") ]
+                            ContentControl.create
+                                [ Grid.column 2
+                                  ContentControl.content (groupField BySemester ed.Semester "e.g. Fall 2026") ] ] ]
                 DockPanel.create
                     [ DockPanel.children
                           [ Button.create
@@ -335,7 +395,7 @@ let view (model: Model) (dispatch: Msg -> unit) : IView =
 
     let right: IView =
         match model.Editor, model.SelectedId |> Option.bind (fun id -> Database.tryFind id model.Students) with
-        | Some ed, _ when canEdit -> editorView ed dispatch
+        | Some ed, _ when canEdit -> editorView model.Students ed dispatch
         | _, Some s -> details model canEdit s dispatch
         | _ -> empty "Select a student to see their grades."
 

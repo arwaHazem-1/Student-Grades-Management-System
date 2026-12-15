@@ -9,6 +9,7 @@ type Page =
     | Dashboard
     | Students
     | Reports
+    | AuditLog // Admin only
 
 type Filter =
     | All
@@ -32,6 +33,9 @@ type Editor =
     { Mode: EditMode
       IdText: string
       Name: string
+      Department: string
+      ClassName: string
+      Semester: string
       Rows: GradeRow list
       Errors: string list }
 
@@ -50,7 +54,14 @@ type Model =
       SelectedId: int option
       Editor: Editor option
       ConfirmDelete: int option
-      Notice: Notice option }
+      Notice: Notice option
+      // class / section management
+      GroupBy: GroupBy
+      GroupValue: string option // None = all groups
+      // audit log (newest first)
+      AuditLog: AuditEntry list
+      AuditCategory: Audit.Category
+      AuditSearch: string }
 
 type Msg =
     // authentication
@@ -66,11 +77,16 @@ type Msg =
     | SetSort of SortBy
     | Select of int
     | OpenStudent of int
+    | SetGroupBy of GroupBy
+    | SetGroupValue of string option
+    | SetAuditCategory of Audit.Category
+    | SetAuditSearch of string
     // admin only: create / edit / delete
     | StartAdd
     | StartEdit of int
     | SetEditorId of string
     | SetEditorName of string
+    | SetEditorGroup of GroupBy * string
     | SetRowSubject of int * string
     | SetRowScore of int * string
     | AddRow
@@ -99,16 +115,29 @@ let init () =
       SelectedId = students |> List.tryHead |> Option.map (fun s -> s.Id)
       Editor = None
       ConfirmDelete = None
-      Notice = loadError |> Option.map (fun e -> { Text = e; IsError = true }) }
+      Notice = loadError |> Option.map (fun e -> { Text = e; IsError = true })
+      GroupBy = ByDepartment
+      GroupValue = None
+      AuditLog = Storage.loadAudit ()
+      AuditCategory = Audit.AnyAction
+      AuditSearch = "" }
 
 let private info text = Some { Text = text; IsError = false }
 let private error text = Some { Text = text; IsError = true }
 
-/// The students visible on the Students page after search, filter and sort.
+/// Students in the currently selected group (all students when no group is selected).
+let groupStudents (model: Model) =
+    Group.filter model.GroupBy model.GroupValue model.Students
+
+/// e.g. Some "Department: Computer Science", or None for the whole class.
+let groupLabel (model: Model) =
+    model.GroupValue |> Option.map (fun v -> sprintf "%s: %s" (Group.name model.GroupBy) v)
+
+/// The students visible on the Students page after group, search, filter and sort.
 let visibleStudents (model: Model) =
     let q = model.Search.Trim().ToLowerInvariant()
 
-    model.Students
+    groupStudents model
     |> List.filter (fun s -> q = "" || s.Name.ToLowerInvariant().Contains q || string s.Id = q || (string s.Id).StartsWith q)
     |> List.filter (fun s ->
         match model.Filter, Statistics.average s with
@@ -125,6 +154,9 @@ let private editorFor (student: Student) =
     { Mode = Editing student.Id
       IdText = string student.Id
       Name = student.Name
+      Department = student.Department
+      ClassName = student.ClassName
+      Semester = student.Semester
       Rows =
         student.Grades
         |> List.map (fun g -> { Subject = g.Subject; Score = g.Score.ToString(CultureInfo.InvariantCulture) })
@@ -171,6 +203,9 @@ let private readEditor (ed: Editor) : Result<Student, string list> =
         Ok
             { Id = id
               Name = ed.Name
+              Department = ed.Department
+              ClassName = ed.ClassName
+              Semester = ed.Semester
               Grades = gradeResults |> List.choose (function Ok g -> Some g | Error _ -> None) }
     | _ -> Error errors
 
@@ -178,6 +213,20 @@ let private persist (students: Student list) (model: Model) successText =
     match Storage.save students with
     | Ok() -> { model with Students = students; Notice = info successText }
     | Error e -> { model with Students = students; Notice = error ("Changes kept in memory but not saved: " + e) }
+
+/// Records an action in the audit log (and saves the log to disk).
+let private logAs (user: string) (role: string) (action: AuditAction) (details: string) (model: Model) =
+    let log = Audit.append (Audit.entry DateTime.Now user role action details) model.AuditLog
+
+    match Storage.saveAudit log with
+    | Ok() -> { model with AuditLog = log }
+    | Error e -> { model with AuditLog = log; Notice = error ("Audit log could not be saved: " + e) }
+
+/// Records an action done by the signed-in user.
+let private log (action: AuditAction) (details: string) (model: Model) =
+    match model.Session with
+    | Some s -> logAs s.Username (Role.name s.Role) action details model
+    | None -> logAs "—" "—" action details model
 
 let private isAdmin (model: Model) =
     model.Session |> Option.exists (fun s -> Role.canEdit s.Role)
@@ -195,6 +244,8 @@ let private requiresAdmin =
     | StartEdit _
     | SetEditorId _
     | SetEditorName _
+    | SetEditorGroup _
+    | GoTo AuditLog
     | SetRowSubject _
     | SetRowScore _
     | AddRow
@@ -220,16 +271,29 @@ let update (msg: Msg) (model: Model) : Model =
                     LoginError = None
                     Page = Dashboard
                     Notice = info (sprintf "Signed in as %s (%s)." session.Username (Role.name session.Role)) }
-            | Error e -> { model with LoginError = Some e; LoginPass = "" }
+                |> log UserLogin (sprintf "%s signed in as %s" session.Username (Role.name session.Role))
+            | Error e ->
+                let attempted = model.LoginUser.Trim()
+
+                { model with LoginError = Some e; LoginPass = "" }
+                |> (if attempted = "" then id
+                    else logAs attempted "—" LoginFailed (sprintf "Wrong username or password for '%s'" attempted))
         | LoginAsGuest ->
             { model with
                 Session = Some Auth.guest
                 LoginError = None
                 Page = Dashboard
                 Notice = info "Signed in as Viewer – read-only access." }
+            |> log UserLogin "guest continued as Viewer (read-only)"
         | Logout ->
+            let model =
+                match model.Session with
+                | Some s -> log UserLogout (sprintf "%s signed out" s.Username) model
+                | None -> model
+
             { model with
                 Session = None
+                Page = Dashboard
                 LoginUser = ""
                 LoginPass = ""
                 Editor = None
@@ -240,6 +304,10 @@ let update (msg: Msg) (model: Model) : Model =
         | SetSearch s -> { model with Search = s }
         | SetFilter f -> { model with Filter = f }
         | SetSort s -> { model with Sort = s }
+        | SetGroupBy g -> { model with GroupBy = g; GroupValue = None }
+        | SetGroupValue v -> { model with GroupValue = v }
+        | SetAuditCategory c -> { model with AuditCategory = c }
+        | SetAuditSearch s -> { model with AuditSearch = s }
         | Select id -> { model with SelectedId = Some id; ConfirmDelete = None }
         | OpenStudent id ->
             { model with
@@ -254,6 +322,12 @@ let update (msg: Msg) (model: Model) : Model =
                 | [] -> [ { Subject = ""; Score = "" } ]
                 | subjects -> subjects |> List.map (fun s -> { Subject = s; Score = "" })
 
+            // a new student starts in the group that is currently selected
+            let preset by =
+                match model.GroupValue with
+                | Some v when model.GroupBy = by && v <> Group.Unassigned -> v
+                | _ -> ""
+
             { model with
                 Page = Students
                 ConfirmDelete = None
@@ -262,6 +336,9 @@ let update (msg: Msg) (model: Model) : Model =
                         { Mode = Adding
                           IdText = string (Database.nextId model.Students)
                           Name = ""
+                          Department = preset ByDepartment
+                          ClassName = preset ByClass
+                          Semester = preset BySemester
                           Rows = rows
                           Errors = [] } }
         | StartEdit id ->
@@ -275,6 +352,13 @@ let update (msg: Msg) (model: Model) : Model =
             | None -> { model with Notice = error (sprintf "No student with ID %d." id) }
         | SetEditorId t -> model |> updateEditor (fun ed -> { ed with IdText = t })
         | SetEditorName t -> model |> updateEditor (fun ed -> { ed with Name = t })
+        | SetEditorGroup(by, t) ->
+            model
+            |> updateEditor (fun ed ->
+                match by with
+                | ByDepartment -> { ed with Department = t }
+                | ByClass -> { ed with ClassName = t }
+                | BySemester -> { ed with Semester = t })
         | SetRowSubject(i, t) -> model |> updateEditor (updateRow i (fun r -> { r with Subject = t }))
         | SetRowScore(i, t) -> model |> updateEditor (updateRow i (fun r -> { r with Score = t }))
         | AddRow -> model |> updateEditor (fun ed -> { ed with Rows = ed.Rows @ [ { Subject = ""; Score = "" } ] })
@@ -298,11 +382,30 @@ let update (msg: Msg) (model: Model) : Model =
 
                 match result with
                 | Ok(db, student) ->
-                    let verb = if ed.Mode = Adding then "added" else "updated"
+                    // the saved (normalized) version of the student
+                    let saved = Database.tryFind student.Id db |> Option.defaultValue student
+                    let before = Database.tryFind student.Id model.Students
 
-                    { (persist db model (sprintf "Student '%s' %s." (student.Name.Trim()) verb)) with
-                        Editor = None
-                        SelectedId = Some student.Id }
+                    let audit =
+                        match ed.Mode, before with
+                        | Adding, _ -> Some(StudentAdded, Audit.describeStudent saved)
+                        | Editing _, Some old -> Audit.describeEdit old saved
+                        | Editing _, None -> None
+
+                    match audit with
+                    | None when ed.Mode <> Adding ->
+                        { model with Editor = None; Notice = info "No changes to save." }
+                    | _ ->
+                        let verb = if ed.Mode = Adding then "added" else "updated"
+
+                        let updated =
+                            { (persist db model (sprintf "Student '%s' %s." saved.Name verb)) with
+                                Editor = None
+                                SelectedId = Some saved.Id }
+
+                        match audit with
+                        | Some(action, details) -> log action details updated
+                        | None -> updated
                 | Error errors -> model |> updateEditor (fun ed -> { ed with Errors = errors })
 
         | AskDelete id -> { model with ConfirmDelete = Some id; Editor = None }
@@ -311,18 +414,29 @@ let update (msg: Msg) (model: Model) : Model =
             match model.ConfirmDelete with
             | None -> model
             | Some id ->
-                let name =
-                    Database.tryFind id model.Students |> Option.map (fun s -> s.Name) |> Option.defaultValue "Student"
+                let removed = Database.tryFind id model.Students
+                let name = removed |> Option.map (fun s -> s.Name) |> Option.defaultValue "Student"
 
                 match Database.remove id model.Students with
                 | Ok db ->
                     { (persist db model (sprintf "'%s' was removed." name)) with
                         ConfirmDelete = None
                         SelectedId = db |> List.tryHead |> Option.map (fun s -> s.Id) }
+                    |> log StudentRemoved (removed |> Option.map Audit.describeStudent |> Option.defaultValue name)
                 | Error errs -> { model with ConfirmDelete = None; Notice = error (String.Join(" ", errs)) }
 
         | ExportReport ->
-            match Storage.exportReport model.Students with
-            | Ok path -> { model with Notice = info ("Report exported to " + path) }
+            let students = groupStudents model
+
+            match Storage.exportReport (groupLabel model) students with
+            | Ok path ->
+                { model with Notice = info ("Report exported to " + path) }
+                |> log
+                    ReportExported
+                    (sprintf
+                        "%s – %d student(s) → %s"
+                        (groupLabel model |> Option.defaultValue "Whole class")
+                        students.Length
+                        (IO.Path.GetFileName path))
             | Error e -> { model with Notice = error ("Export failed: " + e) }
         | DismissNotice -> { model with Notice = None }

@@ -11,6 +11,7 @@
   <ItemGroup>
     <Compile Include="Domain.fs" />
     <Compile Include="Auth.fs" />
+    <Compile Include="Audit.fs" />
     <Compile Include="Database.fs" />
     <Compile Include="Statistics.fs" />
     <Compile Include="Storage.fs" />
@@ -20,6 +21,7 @@
     <Compile Include="DashboardView.fs" />
     <Compile Include="StudentsView.fs" />
     <Compile Include="ReportsView.fs" />
+    <Compile Include="AuditView.fs" />
     <Compile Include="Shell.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

@@ -38,6 +38,9 @@ let validate (student: Student) : string list =
 let private normalize (student: Student) =
     { student with
         Name = student.Name.Trim()
+        Department = student.Department.Trim()
+        ClassName = student.ClassName.Trim()
+        Semester = student.Semester.Trim()
         Grades = student.Grades |> List.map (fun g -> { g with Subject = g.Subject.Trim() }) }
 
 /// Adds a new student. Fails if the record is invalid or the ID is taken.
@@ -69,13 +72,25 @@ let remove (id: int) (db: Db) : Result<Db, string list> =
 let sample: Db =
     let g subject score = { Subject = subject; Score = score }
 
-    [ { Id = 1; Name = "Farida Hany"; Grades = [ g "Math" 95.0; g "Physics" 91.0; g "Programming" 98.0; g "English" 89.0 ] }
-      { Id = 2; Name = "Omar Khaled"; Grades = [ g "Math" 78.0; g "Physics" 72.0; g "Programming" 85.0; g "English" 80.0 ] }
-      { Id = 3; Name = "Mariam Adel"; Grades = [ g "Math" 88.0; g "Physics" 84.0; g "Programming" 90.0; g "English" 93.0 ] }
-      { Id = 4; Name = "Youssef Tarek"; Grades = [ g "Math" 52.0; g "Physics" 47.0; g "Programming" 61.0; g "English" 58.0 ] }
-      { Id = 5; Name = "Nour Ahmed"; Grades = [ g "Math" 67.0; g "Physics" 70.0; g "Programming" 74.0; g "English" 81.0 ] }
-      { Id = 6; Name = "Hassan Mostafa"; Grades = [ g "Math" 40.0; g "Physics" 55.0; g "Programming" 49.0; g "English" 62.0 ] }
-      { Id = 7; Name = "Salma Ibrahim"; Grades = [ g "Math" 99.0; g "Physics" 96.0; g "Programming" 94.0; g "English" 97.0 ] }
-      { Id = 8; Name = "Karim Samir"; Grades = [ g "Math" 73.0; g "Physics" 66.0; g "Programming" 79.0; g "English" 70.0 ] }
-      { Id = 9; Name = "Laila Fathy"; Grades = [ g "Math" 84.0; g "Physics" 79.0; g "Programming" 88.0; g "English" 76.0 ] }
-      { Id = 10; Name = "Ziad Walid"; Grades = [ g "Math" 58.0; g "Physics" 63.0; g "Programming" 55.0; g "English" 60.0 ] } ]
+    let st id name dept cls sem grades =
+        { Id = id
+          Name = name
+          Department = dept
+          ClassName = cls
+          Semester = sem
+          Grades = grades }
+
+    let cs, is' = "Computer Science", "Information Systems"
+    let a, b = "Section A", "Section B"
+    let fall, spring = "Fall 2026", "Spring 2026"
+
+    [ st 1 "Farida Hany" cs a fall [ g "Math" 95.0; g "Physics" 91.0; g "Programming" 98.0; g "English" 89.0 ]
+      st 2 "Omar Khaled" cs a fall [ g "Math" 78.0; g "Physics" 72.0; g "Programming" 85.0; g "English" 80.0 ]
+      st 3 "Mariam Adel" is' b fall [ g "Math" 88.0; g "Physics" 84.0; g "Programming" 90.0; g "English" 93.0 ]
+      st 4 "Youssef Tarek" cs b spring [ g "Math" 52.0; g "Physics" 47.0; g "Programming" 61.0; g "English" 58.0 ]
+      st 5 "Nour Ahmed" is' a fall [ g "Math" 67.0; g "Physics" 70.0; g "Programming" 74.0; g "English" 81.0 ]
+      st 6 "Hassan Mostafa" is' b spring [ g "Math" 40.0; g "Physics" 55.0; g "Programming" 49.0; g "English" 62.0 ]
+      st 7 "Salma Ibrahim" cs a fall [ g "Math" 99.0; g "Physics" 96.0; g "Programming" 94.0; g "English" 97.0 ]
+      st 8 "Karim Samir" is' a spring [ g "Math" 73.0; g "Physics" 66.0; g "Programming" 79.0; g "English" 70.0 ]
+      st 9 "Laila Fathy" cs b fall [ g "Math" 84.0; g "Physics" 79.0; g "Programming" 88.0; g "English" 76.0 ]
+      st 10 "Ziad Walid" is' b spring [ g "Math" 58.0; g "Physics" 63.0; g "Programming" 55.0; g "English" 60.0 ] ]

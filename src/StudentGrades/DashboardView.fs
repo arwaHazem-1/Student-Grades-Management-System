@@ -187,7 +187,7 @@ let private topStudentsCard (students: Student list) dispatch : IView =
                                  ) ] ] ]
 
 let view (model: Model) (dispatch: Msg -> unit) : IView =
-    let stats = classStats model.Students
+    let stats = classStats (groupStudents model)
 
     StackPanel.create
         [ StackPanel.children
@@ -214,4 +214,4 @@ let view (model: Model) (dispatch: Msg -> unit) : IView =
                     [ Grid.columnDefinitions "*,*"
                       Grid.children
                           [ ContentControl.create [ Grid.column 0; ContentControl.content (subjectsCard stats) ]
-                            ContentControl.create [ Grid.column 1; ContentControl.content (topStudentsCard model.Students dispatch) ] ] ] ] ]
+                            ContentControl.create [ Grid.column 1; ContentControl.content (topStudentsCard (groupStudents model) dispatch) ] ] ] ] ]

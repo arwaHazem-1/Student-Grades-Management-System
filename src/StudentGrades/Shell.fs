@@ -108,7 +108,15 @@ let private sidebar (model: Model) (session: Session) dispatch : IView =
                                             TextBlock.margin (10.0, 0.0, 0.0, 8.0) ]
                                       navButton model.Page Dashboard "▦" "Dashboard" dispatch
                                       navButton model.Page Students "☰" "Students" dispatch
-                                      navButton model.Page Reports "▤" "Reports" dispatch ] ] ] ]
+                                      navButton model.Page Reports "▤" "Reports" dispatch
+                                      // the audit log is only offered to admins
+                                      if Role.canEdit session.Role then
+                                          TextBlock.create
+                                              [ TextBlock.text "ADMIN"
+                                                TextBlock.fontSize 11.0
+                                                TextBlock.foreground "#818CF8"
+                                                TextBlock.margin (10.0, 18.0, 0.0, 8.0) ]
+                                          navButton model.Page AuditLog "◷" "Audit Log" dispatch ] ] ] ]
           ) ]
 
 let private header (model: Model) (session: Session) dispatch : IView =
@@ -121,7 +129,14 @@ let private header (model: Model) (session: Session) dispatch : IView =
                  "Add, edit and remove student records and grades"
              else
                  "Browse student records and grades")
-        | Reports -> "Reports", "Detailed class statistics and student ranking"
+        | Reports -> "Reports", "Statistics, group comparison and ranking"
+        | AuditLog -> "Audit Log", "Every sign-in and every change to the database"
+
+    let subtitle =
+        match model.Page, groupLabel model with
+        | AuditLog, _
+        | _, None -> subtitle
+        | _, Some g -> sprintf "%s  ·  showing %s" subtitle g
 
     DockPanel.create
         [ DockPanel.dock Dock.Top
@@ -139,13 +154,43 @@ let private header (model: Model) (session: Session) dispatch : IView =
                                 pill "VIEWER · READ-ONLY" Palette.info Palette.infoSoft
                             if model.Page = Reports then
                                 button [ "ghost" ] "⇩  Export CSV" (fun () -> dispatch ExportReport)
-                            if Role.canEdit session.Role && model.Page <> Students then
+                            if Role.canEdit session.Role && model.Page <> Students && model.Page <> AuditLog then
                                 button [ "primary" ] "+  Add student" (fun () -> dispatch StartAdd) ] ]
                 StackPanel.create
                     [ StackPanel.spacing 2.0
                       StackPanel.children
                           [ text 26.0 FontWeight.Bold Palette.text title
                             label subtitle ] ] ] ]
+
+/// Class / section management: choose a grouping and a group; every page follows it.
+let private groupBar (model: Model) dispatch : IView =
+    let values = Group.values model.GroupBy model.Students
+
+    let countIn v =
+        model.Students |> List.filter (fun s -> Group.of' model.GroupBy s = v) |> List.length
+
+    let chip active caption msg =
+        button (if active then [ "chip"; "active" ] else [ "chip" ]) caption (fun () -> dispatch msg)
+
+    Border.create
+        [ DockPanel.dock Dock.Top
+          Border.margin (8.0, 0.0, 8.0, 8.0)
+          Border.padding (14.0, 8.0)
+          Border.cornerRadius 12.0
+          Border.background Palette.card
+          Border.borderBrush Palette.border
+          Border.borderThickness 1.0
+          Border.child (
+              WrapPanel.create
+                  [ WrapPanel.children
+                        [ small "GROUP BY"
+                          for by in Group.all do
+                              chip (model.GroupBy = by) (Group.name by) (SetGroupBy by)
+                          Border.create [ Border.width 1.0; Border.height 22.0; Border.margin (12.0, 0.0); Border.background Palette.border ]
+                          chip model.GroupValue.IsNone (sprintf "All (%d)" model.Students.Length) (SetGroupValue None)
+                          for v in values do
+                              chip (model.GroupValue = Some v) (sprintf "%s (%d)" v (countIn v)) (SetGroupValue(Some v)) ] ]
+          ) ]
 
 let private noticeBar (notice: Notice) dispatch : IView =
     Border.create
@@ -178,6 +223,9 @@ let view (model: Model) (dispatch: Msg -> unit) : IView =
             | Dashboard -> ScrollViewer.create [ ScrollViewer.content (DashboardView.view model dispatch) ]
             | Students -> StudentsView.view model dispatch
             | Reports -> ScrollViewer.create [ ScrollViewer.content (ReportsView.view model dispatch) ]
+            | AuditLog when Role.canEdit session.Role ->
+                ScrollViewer.create [ ScrollViewer.content (AuditView.view model dispatch) ]
+            | AuditLog -> empty "The audit log is only available to Admin users."
 
         DockPanel.create
             [ DockPanel.background Palette.background
@@ -190,4 +238,6 @@ let view (model: Model) (dispatch: Msg -> unit) : IView =
                                 match model.Notice with
                                 | Some n -> noticeBar n dispatch
                                 | None -> ()
+                                if model.Page <> AuditLog then
+                                    groupBar model dispatch
                                 page ] ] ] ]

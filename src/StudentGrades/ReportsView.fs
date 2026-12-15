@@ -141,14 +141,60 @@ let private rankingTable (students: Student list) dispatch : IView =
                                   (ungraded |> List.map (fun s -> s.Name) |> String.concat ", ")
                           ) ] ] ]
 
+/// Compares the groups of the current grouping (class / section management).
+let private groupsTable (model: Model) dispatch : IView =
+    let cols = "2*,1*,1.2*,1.2*,2*"
+    let groups = groupStats model.GroupBy model.Students
+
+    section
+        (sprintf "Compare by %s" ((Group.name model.GroupBy).ToLowerInvariant()))
+        [ small "click a group to filter every page" ]
+    <| StackPanel.create
+        [ StackPanel.spacing 2.0
+          StackPanel.children
+              [ tableHeader cols [ Group.name model.GroupBy; "Students"; "Average"; "Pass rate"; "Top student" ]
+                for g in groups do
+                    let selected = model.GroupValue = Some g.Group
+
+                    Button.create
+                        [ Button.classes (if selected then [ "row"; "selected" ] else [ "row" ])
+                          Button.onClick (
+                              (fun _ -> dispatch (SetGroupValue(if selected then None else Some g.Group))),
+                              SubPatchOptions.Always
+                          )
+                          Button.content (
+                              Grid.create
+                                  [ Grid.columnDefinitions cols
+                                    Grid.children (
+                                        cells
+                                            [ text 14.0 FontWeight.SemiBold Palette.text g.Group
+                                              text 14.0 FontWeight.Normal Palette.muted (string g.Students)
+                                              text
+                                                  14.0
+                                                  FontWeight.Bold
+                                                  (g.Average |> Option.map scoreColor |> Option.defaultValue Palette.faint)
+                                                  (fOpt g.Average)
+                                              text 14.0 FontWeight.Normal Palette.text (pct g.PassRate)
+                                              text
+                                                  13.0
+                                                  FontWeight.Normal
+                                                  Palette.muted
+                                                  (g.TopStudent
+                                                   |> Option.map (fun t -> sprintf "%s (%s)" t.Student.Name (f1 t.Average))
+                                                   |> Option.defaultValue "—") ]
+                                    ) ]
+                          ) ] ] ]
+
 let view (model: Model) (dispatch: Msg -> unit) : IView =
-    let stats = classStats model.Students
+    let students = groupStudents model
+    let stats = classStats students
 
     StackPanel.create
         [ StackPanel.children
-              [ Grid.create
+              [ groupsTable model dispatch
+                Grid.create
                     [ Grid.columnDefinitions "*,*"
                       Grid.children
                           [ ContentControl.create [ Grid.column 0; ContentControl.content (statsCard stats) ]
                             ContentControl.create [ Grid.column 1; ContentControl.content (subjectsTable stats) ] ] ]
-                rankingTable model.Students dispatch ] ]
+                rankingTable students dispatch ] ]

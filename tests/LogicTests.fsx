@@ -16,17 +16,20 @@ let check name cond =
         printfn "  FAIL  %s" name
 
 let g s v : Grade = { Subject = s; Score = v }
-let a = { Id = 1; Name = "A"; Grades = [ g "Math" 90.0; g "CS" 80.0 ] }
-let b = { Id = 2; Name = "B"; Grades = [ g "Math" 40.0; g "CS" 50.0 ] }
-let c = { Id = 3; Name = "C"; Grades = [] }
+let mk id name dept grades =
+    { Id = id; Name = name; Department = dept; ClassName = "Section A"; Semester = "Fall 2026"; Grades = grades }
+
+let a = mk 1 "A" "CS" [ g "Math" 90.0; g "CS" 80.0 ]
+let b = mk 2 "B" "IS" [ g "Math" 40.0; g "CS" 50.0 ]
+let c = mk 3 "C" "" []
 let db = [ a; b; c ]
 
 printfn "Database"
-check "add new student" (Database.add { Id = 4; Name = "D"; Grades = [] } db |> Result.map List.length = Ok 4)
+check "add new student" (Database.add (mk 4 "D" "CS" []) db |> Result.map List.length = Ok 4)
 check "reject duplicate id" (Database.add { a with Name = "X" } db |> Result.isError)
-check "reject empty name" (Database.add { Id = 9; Name = " "; Grades = [] } db |> Result.isError)
-check "reject score > 100" (Database.add { Id = 9; Name = "Z"; Grades = [ g "M" 101.0 ] } db |> Result.isError)
-check "reject duplicate subject" (Database.add { Id = 9; Name = "Z"; Grades = [ g "M" 1.0; g "m" 2.0 ] } db |> Result.isError)
+check "reject empty name" (Database.add (mk 9 " " "" []) db |> Result.isError)
+check "reject score > 100" (Database.add (mk 9 "Z" "" [ g "M" 101.0 ]) db |> Result.isError)
+check "reject duplicate subject" (Database.add (mk 9 "Z" "" [ g "M" 1.0; g "m" 2.0 ]) db |> Result.isError)
 check "edit student" (Database.edit { a with Name = "A2" } db |> Result.map (Database.tryFind 1 >> Option.map (fun s -> s.Name)) = Ok(Some "A2"))
 check "edit unknown id fails" (Database.edit { a with Id = 99 } db |> Result.isError)
 check "remove student" (Database.remove 2 db |> Result.map (Database.exists 2) = Ok false)
@@ -68,6 +71,42 @@ check "admin can add through the form" (added.Students.Length = 4 && added.Edito
 check "form rejects bad score" ((adminModel |> update StartAdd |> update (SetEditorName "Q") |> update (SetRowScore(0, "abc")) |> update SaveEditor).Editor |> Option.map (fun e -> e.Errors.Length > 0) = Some true)
 let removed = adminModel |> update (AskDelete 2) |> update ConfirmDeleteYes
 check "admin can delete" (removed.Students |> List.exists (fun s -> s.Id = 2) |> not)
+
+printfn "Groups (class / section management)"
+check "group values, Unassigned last" (Group.values ByDepartment db = [ "CS"; "IS"; Group.Unassigned ])
+check "filter by group" (Group.filter ByDepartment (Some "CS") db |> List.map (fun s -> s.Id) = [ 1 ])
+check "no group = everyone" (Group.filter ByDepartment None db = db)
+let gs = Statistics.groupStats ByDepartment db
+check "group stats" (gs |> List.tryFind (fun x -> x.Group = "CS") |> Option.map (fun x -> x.Average, x.PassRate) = Some(Some 85.0, 100.0))
+let grouped = { adminModel with GroupBy = ByDepartment; GroupValue = Some "IS" }
+check "pages use the selected group" (groupStudents grouped |> List.map (fun s -> s.Id) = [ 2 ])
+check "new student starts in the selected group" ((update StartAdd grouped).Editor |> Option.map (fun e -> e.Department) = Some "IS")
+check "changing grouping clears the group" ((update (SetGroupBy BySemester) grouped).GroupValue = None)
+
+printfn "Audit log"
+let fresh = { adminModel with AuditLog = [] }
+let lastAction (m: Model) = m.AuditLog |> List.tryHead |> Option.map (fun e -> e.Action)
+check "describe grade change" (Audit.gradeChanges [ g "Math" 78.0 ] [ g "Math" 85.0; g "CS" 70.0 ] = [ "Math 78 → 85"; "added CS (70)" ])
+check "grade-only edit is GradesEdited" (Audit.describeEdit a { a with Grades = [ g "Math" 91.0; g "CS" 80.0 ] } |> Option.map fst = Some GradesEdited)
+check "name edit is StudentEdited" (Audit.describeEdit a { a with Name = "Z" } |> Option.map fst = Some StudentEdited)
+check "no change, no entry" (Audit.describeEdit a a = None)
+let afterAdd = fresh |> update StartAdd |> update (SetEditorName "Logged") |> update (SetRowScore(0, "70")) |> update (SetRowScore(1, "75")) |> update SaveEditor
+check "adding is logged" (lastAction afterAdd = Some StudentAdded)
+let afterEdit = afterAdd |> update (StartEdit 1) |> update (SetRowScore(0, "95")) |> update SaveEditor
+check "grade edit is logged" (lastAction afterEdit = Some GradesEdited)
+check "edit details show old → new" (afterEdit.AuditLog.Head.Details.Contains "90 → 95")
+let afterDelete = afterEdit |> update (AskDelete 2) |> update ConfirmDeleteYes
+check "removal is logged" (lastAction afterDelete = Some StudentRemoved)
+check "entries record the user" (afterDelete.AuditLog |> List.forall (fun e -> e.User = "admin"))
+let loggedOut = afterDelete |> update Logout
+check "logout is logged" (lastAction loggedOut = Some UserLogout)
+let failed = loggedOut |> update (SetLoginUser "admin") |> update (SetLoginPass "bad") |> update Login
+check "failed login is logged" (lastAction failed = Some LoginFailed)
+let loggedIn = failed |> update (SetLoginUser "admin") |> update (SetLoginPass "admin123") |> update Login
+check "login is logged" (lastAction loggedIn = Some UserLogin)
+check "viewer cannot open the audit log" ((update (GoTo AuditLog) viewerModel).Page <> AuditLog)
+check "admin can open the audit log" ((update (GoTo AuditLog) adminModel).Page = AuditLog)
+check "audit filter by category" (Audit.filter Audit.Sessions "" loggedIn.AuditLog |> List.forall (fun e -> Audit.category e.Action = Audit.Sessions))
 
 printfn "%s" (if failures = 0 then "\nAll checks passed." else sprintf "\n%d check(s) FAILED." failures)
 exit failures

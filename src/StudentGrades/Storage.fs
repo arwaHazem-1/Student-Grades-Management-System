@@ -9,16 +9,38 @@ open StudentGrades.Statistics
 
 // System.Text.Json cannot read F# lists directly, so we use simple DTOs with arrays.
 type GradeDto = { Subject: string; Score: float }
-type StudentDto = { Id: int; Name: string; Grades: GradeDto[] }
+type StudentDto =
+    { Id: int
+      Name: string
+      Department: string
+      ClassName: string
+      Semester: string
+      Grades: GradeDto[] }
+
+type AuditDto =
+    { Time: DateTime
+      User: string
+      Role: string
+      Action: string
+      Details: string }
+
+let private orEmpty (s: string) = if isNull s then "" else s
 
 let private toDto (s: Student) : StudentDto =
     { Id = s.Id
       Name = s.Name
+      Department = s.Department
+      ClassName = s.ClassName
+      Semester = s.Semester
       Grades = s.Grades |> List.map (fun g -> { GradeDto.Subject = g.Subject; Score = g.Score }) |> List.toArray }
 
 let private ofDto (d: StudentDto) : Student =
     { Id = d.Id
-      Name = d.Name
+      Name = orEmpty d.Name
+      // files from the first version have no group fields: they become "Unassigned"
+      Department = orEmpty d.Department
+      ClassName = orEmpty d.ClassName
+      Semester = orEmpty d.Semester
       Grades =
         (if isNull d.Grades then [] else List.ofArray d.Grades)
         |> List.map (fun g -> { Grade.Subject = g.Subject; Score = g.Score }) }
@@ -38,6 +60,47 @@ let dataFolder =
     dir
 
 let dataFile = Path.Combine(dataFolder, "students.json")
+
+let auditFile = Path.Combine(dataFolder, "audit_log.json")
+
+let saveAudit (log: AuditEntry list) : Result<unit, string> =
+    try
+        let dtos =
+            log
+            |> List.map (fun e ->
+                { Time = e.Time
+                  User = e.User
+                  Role = e.Role
+                  Action = string e.Action
+                  Details = e.Details })
+            |> List.toArray
+
+        File.WriteAllText(auditFile, JsonSerializer.Serialize(dtos, options))
+        Ok()
+    with ex ->
+        Error ex.Message
+
+/// Loads the audit log (newest first). A missing or unreadable file gives an empty log.
+let loadAudit () : AuditEntry list =
+    try
+        if File.Exists auditFile then
+            JsonSerializer.Deserialize<AuditDto[]>(File.ReadAllText auditFile, options)
+            |> Option.ofObj
+            |> Option.map List.ofArray
+            |> Option.defaultValue []
+            |> List.choose (fun d ->
+                Audit.tryParseAction (orEmpty d.Action)
+                |> Option.map (fun a ->
+                    { AuditEntry.Time = d.Time
+                      User = orEmpty d.User
+                      Role = orEmpty d.Role
+                      Action = a
+                      Details = orEmpty d.Details }))
+            |> List.sortByDescending (fun e -> e.Time)
+        else
+            []
+    with _ ->
+        []
 
 let save (students: Student list) : Result<unit, string> =
     try
@@ -65,8 +128,12 @@ let private csvField (text: string) =
     else
         text
 
+let private safeName (s: string) =
+    String(s.ToCharArray() |> Array.map (fun c -> if Char.IsLetterOrDigit c then c else '_'))
+
 /// Writes the class report as CSV and returns the file path.
-let exportReport (students: Student list) : Result<string, string> =
+/// `groupLabel` names the group the report was filtered by (None = whole class).
+let exportReport (groupLabel: string option) (students: Student list) : Result<string, string> =
     try
         let stats = classStats students
         let subjects = stats.Subjects |> List.map (fun s -> s.Subject)
@@ -74,7 +141,10 @@ let exportReport (students: Student list) : Result<string, string> =
         let fo = Option.map f1 >> Option.defaultValue "-"
 
         let lines =
-            [ yield "Rank,ID,Name," + String.Join(",", subjects |> List.map csvField) + ",Average,Letter,Status"
+            [ match groupLabel with
+              | Some g -> yield "Group," + csvField g
+              | None -> yield "Group,Whole class"
+              yield "Rank,ID,Name,Department,Class,Semester," + String.Join(",", subjects |> List.map csvField) + ",Average,Letter,Status"
               for r in ranking students do
                   let scores =
                       subjects
@@ -87,7 +157,12 @@ let exportReport (students: Student list) : Result<string, string> =
                   yield
                       String.Join(
                           ",",
-                          [ string r.Rank; string r.Student.Id; csvField r.Student.Name ]
+                          [ string r.Rank
+                            string r.Student.Id
+                            csvField r.Student.Name
+                            csvField r.Student.Department
+                            csvField r.Student.ClassName
+                            csvField r.Student.Semester ]
                           @ scores
                           @ [ f1 r.Average; r.Letter; (if r.Passed then "Pass" else "Fail") ]
                       )
@@ -107,7 +182,8 @@ let exportReport (students: Student list) : Result<string, string> =
               | None -> () ]
 
         let path =
-            Path.Combine(dataFolder, sprintf "class_report_%s.csv" (DateTime.Now.ToString "yyyyMMdd_HHmmss"))
+            let suffix = groupLabel |> Option.map (fun g -> "_" + safeName g) |> Option.defaultValue ""
+            Path.Combine(dataFolder, sprintf "class_report%s_%s.csv" suffix (DateTime.Now.ToString "yyyyMMdd_HHmmss"))
 
         File.WriteAllLines(path, lines)
         Ok path
