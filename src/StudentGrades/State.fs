@@ -260,8 +260,13 @@ let update (msg: Msg) (model: Model) : Model =
         { model with Notice = error "Viewer accounts have read-only access." }
     else
         match msg with
+        // the error stays visible until the user actually types something new
+        | SetLoginUser u when u = model.LoginUser -> model
+        | SetLoginPass p when p = model.LoginPass -> model
         | SetLoginUser u -> { model with LoginUser = u; LoginError = None }
         | SetLoginPass p -> { model with LoginPass = p; LoginError = None }
+        | Login when model.Session.IsSome -> model // already signed in
+        | LoginAsGuest when model.Session.IsSome -> model
         | Login ->
             match Auth.login model.LoginUser model.LoginPass with
             | Ok session ->

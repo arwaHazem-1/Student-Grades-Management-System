@@ -110,6 +110,7 @@ let view (model: Model) (dispatch: Msg -> unit) : IView =
         TextBox.onKeyDown (
             (fun (e: KeyEventArgs) ->
                 if e.Key = Key.Enter then
+                    e.Handled <- true // stop the key from being processed twice
                     dispatch Login),
             SubPatchOptions.Always
         )
